@@ -3,6 +3,29 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+docs/project_guidelines.md
+*.aux
+*.gz
+*.out
+docs/project_software_plan.md
+*.tex
+# Local datasets and generated notebook artifacts
+data/
+outputs/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # C extensions
 *.so
 
