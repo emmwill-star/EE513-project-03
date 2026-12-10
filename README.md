@@ -1,230 +1,137 @@
-# EE513 Project 3: Industrial Inspection
+# EE 513 Project 3: Industrial Inspection
 
-This project detects defects in the MVTec AD `metal_nut` category. The first
-implemented detector is a classical golden-template baseline: register good
-parts, average them into a template, register each inspected part, threshold
-the absolute difference, clean the binary mask with morphology, and measure
-connected regions. Its image score is the area of its largest region.
+## Problem
 
-## Example notebooks: start here
+This project detects defective metal nuts in the MVTec AD `metal_nut` image
+dataset. It compares classical image-difference and PatchCore-style detectors,
+with an experimental Gaussian-kernel detector using random Fourier features
+(RFF). All methods learn only from good nuts; the test set measures how well
+they identify unseen defects.
 
-Open the notebooks in order using the course Python 3.12 environment:
+## Methods
 
-1. [Classical baseline](notebooks/01_classical_baseline.ipynb): fit a template,
-   select an area threshold from good holdouts, view intermediate images and
-   region properties, and optionally record the configuration/split.
-2. [Learned baseline](notebooks/02_patchcore_baseline.ipynb): RGB preprocessing,
-   a known nearest-neighbor example, opt-in pretrained fitting, anomaly maps,
-   and checkpoint/YAML saving.
-3. [Throughput and reporting](notebooks/03_throughput_and_reporting.ipynb):
-   independent classical timing, optional learned checkpoint timing, measured
-   hardware/image sizes, and new YAML keys plus LaTeX export.
+- **Historical classical baseline:** Euclidean ECC plus an averaged template,
+  absolute differences, and largest-component area.
+- **Revised classical variants:** a frozen reference plus coarse rotation search,
+  accepted-fit robust median/MAD statistics, continuous standardized patch
+  scoring, and strict holdout calibration. Legacy area scoring remains
+  available for comparison. The implementation also reports registration
+  failures instead of silently omitting them.
+- **PatchCore-style detector:** extract frozen ImageNet-pretrained Wide
+  ResNet-50-2 layer 2/3 features from 256 x 256 RGB images. A seeded uniform
+  sample of up to 10,000 patches from good training images forms a memory bank.
+  Each test patch is scored by its nearest memory descriptor; the maximum
+  distance is the image score.
 
-Each notebook has an **ADD YOUR DATA HERE** section and a configuration cell.
-They run without MVTec using explicitly labeled synthetic data by default.
-The learned fit is intentionally skipped until `RUN_PRETRAINED = True`; no
-random-feature stand-in or fabricated learned result is substituted.
+The PatchCore implementation is an approximation, not an exact reproduction:
+it uses uniform patch sampling rather than a greedy coreset and omits
+neighborhood reweighting. See the [classical](utils/classical.py),
+[feature](utils/features.py), and [PatchCore](utils/patchcore.py)
+implementations.
 
-Once downloaded, put the category under `data\mvtec_ad\metal_nut`, with
-`train\good\*.png` immediately below it, or set `DATA_ROOT` to an external
-category folder. Then set `USE_SYNTHETIC_DATA = False`. Use the same seed,
-image size, and holdout count in all notebooks. With 220 good training images,
-the seeded split has 180 fit and 40 holdout images. A missing real dataset
-raises an error rather than falling back to synthetic images.
+## Results
 
-Default previews use a good holdout, keeping official test images unread.
-Only explicitly select a test preview after freezing settings. Tutorial
-loading/synthetic fixtures are shared in
-[`utils/example_data.py`](utils/example_data.py); they are not a full test-set
-evaluation harness.
+### Historical baseline
 
-File writing is also opt-in (`SAVE_OUTPUTS = True`). Generated synthetic and
-real artifacts go to separate ignored directories, `outputs\synthetic` and
-`outputs\mvtec`. No synthetic values are automatically written into the report's
-default results file. The raw dataset directory is ignored as well.
+The dataset has 220 good training images. With seed 0, 180 fit the detectors
+and 40 separate good images select the operating thresholds. The official
+test set has 22 good and 93 defective images. The target holdout false-positive
+rate is 5%; it was 2/40 for each method. Test-set rates below are image-level
+estimates with 95% Wilson confidence intervals. The thresholds are in different
+score units, so compare rates and AUC—not the threshold magnitudes.
 
-To launch JupyterLab from the project directory:
+| Method | Test threshold | Test FPR (95% CI) | Test FNR (95% CI) | ROC AUC |
+|---|---:|---:|---:|---:|
+| Classical template | `>= 7401` | 2/22 = 9.1% (2.5–27.8%) | 82/93 = 88.2% (80.1–93.3%) | 0.509 |
+| PatchCore-style | `> 2.3348` | 0/22 = 0.0% (0.0–14.9%) | 3/93 = 3.2% (1.1–9.1%) | 0.992 |
+
+PatchCore performed substantially better on this split. The small test set
+means the false-positive interval is wide; a zero observed false-positive
+count does not establish a zero future rate. The held-out threshold likewise
+does not guarantee the same false-positive rate on new images. Results and
+ranked failures are saved to `outputs\mvtec\results.yml`.
+
+### Revised classical comparison
+
+The revised implementation exposes `legacy`, `registration`, and `robust`
+variants while preserving the historical result above. Registration failures
+and per-category metrics are reported separately. A frozen-seed diagnostic run
+on this official test split measured:
+
+| Variant | Test FPR | Test FNR | ROC AUC |
+|---|---:|---:|---:|
+| Legacy area | 1/22 (4.5%) | 90/93 (96.8%) | 0.555 |
+| Registration repair | 2/22 (9.1%) | 76/93 (81.7%) | 0.613 |
+| Registration + robust scoring | 2/22 (9.1%) | 39/93 (41.9%) | 0.771 |
+
+These are diagnostic comparisons on the already-inspected test set, not
+independent generalization claims.
+
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    A[220 good training images] --> B[Seeded split: 180 fit and 40 holdout]
+    B --> C[Fit classical template]
+    B --> D[Fit PatchCore patch memory]
+    B --> E[Score holdout and set 5 percent FPR thresholds]
+    C --> F[Classical test scores]
+    D --> G[PatchCore test scores]
+    E --> F
+    E --> G
+    T[Official test: 22 good and 93 defective] --> F
+    T --> G
+    F --> H[Image-level rates and ROC AUC]
+    G --> H
+```
+
+## Reproduce the evaluation
+
+Download MVTec AD under its [CC BY-NC-SA 4.0
+license](https://www.mvtec.com/research-teaching/datasets/mvtec-ad) and extract
+the `metal_nut` category to `images\metal_nut`. The dataset and generated
+artifacts are not committed to Git. With Python 3.12 or 3.13 and `uv` installed,
+run these commands from this project directory:
 
 ```powershell
-uv run --project ..\.. --group learning jupyter lab notebooks
+uv run --group learning python -m utils.reproduce
 ```
 
-## Classical baseline
+This command fits PatchCore on the 180 good fit images, calibrates it on the 40
+good holdouts, evaluates both methods on the official test set, and writes the
+checkpoint and results under `outputs\mvtec`. The first run downloads the
+pretrained backbone weights if they are not cached. This is a full CPU fit and
+test evaluation and may take several minutes. Re-running replaces the local
+PatchCore checkpoint and the `classicalEvaluation` and
+`patchcoreEvaluation` result keys. Use `--data-root`, `--checkpoint`, or
+`--output` to change the default paths.
 
-Reusable implementation is in [`utils/classical.py`](utils/classical.py).
-Images passed as arrays should be grayscale, BGR, or BGRA; `uint8` and `uint16`
-images are normalized by their dtype range and floating-point images must be
-`float32` or `float64` values in `[0, 1]`.
-Tune the registration, difference threshold, morphology, component filtering,
-and anomaly-area threshold on held-out good images only. The detector returns
-the aligned image, difference image, anomaly mask, region properties, score,
-and decision for inspection.
+The evaluator can also run one method at a time with
+`uv run --group learning python -m utils.evaluate classical` or
+`uv run --group learning python -m utils.evaluate patchcore`.
 
-```python
-from utils.classical import ClassicalConfig, ClassicalTemplateDetector
+## Tests and project files
 
-detector = ClassicalTemplateDetector(ClassicalConfig()).fit(good_images)
-result = detector.predict(image)
-print(result.score, result.is_anomaly)
-```
-
-## Learned baseline: PatchCore-style feature memory
-
-[`utils/features.py`](utils/features.py) provides shared frozen features, and
-[`utils/patchcore.py`](utils/patchcore.py) implements the detector. No defective
-training data or network training is needed:
-
-1. Resize the **entire RGB image** to 256 x 256 without a center crop and apply
-   ImageNet normalization.
-2. Extract frozen Wide ResNet-50-2 `IMAGENET1K_V1` layer2/layer3 features.
-   Average-pool each 3 x 3 neighborhood and align/concatenate the feature grids.
-3. Keep up to 10,000 good patch descriptors using a seeded uniform sample.
-4. Score each new patch by its nearest stored descriptor's Euclidean distance.
-   The maximum raw patch distance is the image score.
-
-This is a **PatchCore-style baseline**, not an exact reproduction: uniform
-sampling replaces the paper's greedy coreset, and neighborhood reweighting is
-not implemented. Uniform sampling can miss rare normal appearances; increasing
-the memory trades storage and runtime for coverage. Memory and query distances
-are processed in bounded chunks on CPU. At default settings the float32 memory
-is about 59 MiB; fitting and
-scoring require additional working memory.
-
-```python
-from utils.patchcore import PatchCoreDetector
-
-# Iterables of RGB arrays; fit and holdout must be disjoint.
-# OpenCV loads BGR: convert with cv2.cvtColor(image, cv2.COLOR_BGR2RGB).
-detector = PatchCoreDetector().fit(good_fit_images)
-detector.calibrate(good_holdout_images, targetFpr=0.05)
-result = detector.predict(rgb_image)
-print(result.score, result.isAnomaly)
-detector.save("patchcore.npz")
-restored = PatchCoreDetector.load("patchcore.npz")
-```
-
-Inputs must be H x W x 3 RGB `uint8` or `float32`/`float64` in `[0, 1]`.
-Unlike the classical utility, learned inputs are **not BGR**. Predictions
-include raw `patchScores`, an `anomalyMap` bilinearly resized to the original
-image dimensions, and `isAnomaly` (`None` until calibrated). The image threshold
-is not a separately validated pixel-segmentation threshold.
-
-Calibration uses only held-out good image scores and a strict `score > threshold`
-decision. It permits at most `floor(targetFpr * count)` holdout false positives,
-conservatively handling ties. This is not a guarantee of test-set FPR or defect
-sensitivity. Keep official test images untouched until the settings are frozen.
-MVTec results and threshold tuning are pending data acquisition.
-
-The first fit/prediction downloads pretrained weights if not cached. Checkpoints
-store the feature configuration, weight identifier, sampled memory, and calibrated
-threshold, not a copy of the backbone. Reloaded prediction therefore also needs
-the cached weights or internet access. Keep the same environment and image
-iteration order for reproducible fitting.
-
-## CPU throughput measurement
-
-[`utils/benchmark.py`](utils/benchmark.py) provides `ThroughputMeter`, shared by
-both detectors. Pass an already fitted detector and representative preloaded
-images of identical shape and dtype. Each image represents one part/frame.
-
-```python
-from utils.benchmark import ThroughputMeter
-
-measurement = ThroughputMeter(repeats=20).measure(
-    detector.predict,
-    benchmarkImages,  # e.g. preloaded 256 x 256 RGB arrays for PatchCore
-    pipelineName="PatchCore CPU",
-    timingBoundary=(
-        "Preloaded RGB -> resize, normalization, backbone, nearest-neighbor "
-        "scoring and output map; excludes disk I/O, fitting and calibration"
-    ),
-)
-print(measurement.summary())
-measurement.save("results.yml")  # Creates or updates the "throughput" key.
-```
-
-The first full pass is discarded as warm-up. Each subsequent pass processes
-all supplied images serially. The report includes mean parts/second and sample
-standard deviation across repeated passes, mean milliseconds/part and its
-spread across pass averages, actual input shape/dtype, CPU identity, logical CPU
-count, OS, Python version, timing boundaries, and raw per-pass durations.
-Parts/second is also frames/second when one frame is one part.
-
-Use the same image sequence and size for method comparisons. Image dimensions
-refer to the actual input arrays, not an assumed internal resize. For the
-planned 256 x 256 comparison, supply 256 x 256 inputs to both pipelines; perform
-any necessary decoding/resizing inside the timed callable if you want those
-costs included, and state this in `timingBoundary`. Automatic hardware discovery
-may provide a generic CPU identifier; pass `hardwareDescription="actual CPU model"`
-to record a more specific verified description. Close competing workloads and
-record detector configuration/thread settings alongside published results.
-
-This utility supports synchronous CPU execution, not asynchronous GPU timing.
-No real-data throughput result is claimed yet; synthetic correctness tests do
-not establish deployment speed.
-
-## YAML results and LaTeX report
-
-No results template is required. [`utils/results.py`](utils/results.py) creates
-a YAML file on the first write and adds new top-level keys without deleting
-unrelated results:
-
-```python
-from utils.results import write_result
-
-write_result("results.yml", "dataset", {"fitCount": 180, "holdoutCount": 40})
-measurement.save("results.yml", key="throughput")
-# Other methods can be stored in the same file under different keys.
-classicalMeasurement.save("results.yml", key="classicalThroughput")
-write_result("results.yml", "notes", "Dataset counts still need verification.")
-```
-
-Writing an existing key replaces that key's value; it does not merge its nested
-fields. YAML comments and hand formatting are not preserved. Values can include
-nested mappings/lists, NumPy scalars/arrays, finite numbers, booleans, strings,
-and `None` for unavailable measurements. Malformed files are rejected rather
-than overwritten.
-
-The [report template](docs/project_deliverables.tex) now uses YAML-derived
-values rather than JSON. Generate its small TeX values file from the project
-root, then compile from the documentation directory:
+Run the automated tests from this directory:
 
 ```powershell
-uv run --project ..\.. --group learning python -m utils.results results.yml --latex results_values.tex
-Push-Location docs
-pdflatex -interaction=nonstopmode -halt-on-error project_deliverables.tex
-Pop-Location
+uv run --group test python -m pytest tests
 ```
 
-Rerun the export after changing the YAML. This explicit conversion keeps regular
-pdfLaTeX compatible without enabling shell escape. Use `\ResultValue{path}` for
-escaped text, `\ResultNum{path}` for a number, and `\ResultPair{path}` for a
-two-element `[mean, spread]` list. Paths use dots for nested mappings and `[0]`,
-`[1]`, etc. for list elements, for example
-`\ResultNum{throughput.meanPartsPerSecond}` or
-`\ResultNum{throughput.imageShape[0]}`. Numeric `null` values render as an em dash;
-missing keys raise a LaTeX error rather than inventing a value. Keys exported to
-LaTeX must use only letters, digits, underscores, or hyphens. The default table
-reads the `throughput` key and shows an explicit pending status if it is absent.
+The focused classical test inserts a known synthetic defect and checks that
+the detector marks it and raises an anomaly decision. Other tests cover the
+dataset split, evaluation metrics, PatchCore scoring, checkpoint handling,
+and ONNX export. Tests do not require the MVTec dataset or downloaded weights.
 
-PyYAML is declared in the shared course environment. The JSON metadata inside
-PatchCore's binary NPZ checkpoint is unchanged; it is not the report results
-file.
+The ordered notebooks provide visual and experimental walkthroughs:
 
-## Verification
+1. [Classical baseline](notebooks/01_classical_baseline.ipynb)
+2. [PatchCore baseline](notebooks/02_patchcore_baseline.ipynb)
+3. [Throughput and reporting utilities](notebooks/03_throughput_and_reporting.ipynb)
+4. [RFF kernel comparison](notebooks/04_rff_kernel_comparison.ipynb)
 
-Run both baselines' tests from this directory, retaining the learning group:
+The current [project report](docs/project_deliverables.pdf) includes examples
+of successful detections and one failure case. No real-data speed or physical
+dimension measurement is claimed in this reduced-scope project.
 
-```powershell
-uv run --project ..\.. --group learning python -m pytest tests
-```
-
-Tests need no dataset or weight download. They check the real backbone
-architecture with random weights for the feature contract, then use synthetic
-descriptors for known distances, defect localization, memory sampling,
-holdout calibration, and checkpoint round trips. These tests establish
-implementation behavior, not pretrained detection accuracy.
-
-The MVTec AD data and pretrained model weights are not stored in Git. Follow
-[`docs/project_software_plan.md`](docs/project_software_plan.md) for dataset
-acquisition, licensing, and the planned evaluation protocol.

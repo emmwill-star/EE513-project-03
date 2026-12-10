@@ -1,0 +1,28 @@
+[project]
+name = "ee513-project-03"
+version = "0.1.0"
+description = "Industrial inspection methods for MVTec AD metal nuts"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "numpy>=2.1",
+    "opencv-contrib-python>=4.10",
+    "pyyaml>=6.0",
+    "scikit-image>=0.24",
+    "scipy>=1.14",
+]
+
+[dependency-groups]
+learning = [
+    "onnx>=1.17",
+    "onnxruntime>=1.19",
+    "onnxscript>=0.2",
+    "torch>=2.8",
+    "torchvision>=0.23",
+]
+test = [
+    "pytest>=8.3",
+    { include-group = "learning" },
+]
+
+[tool.uv]
+package = false

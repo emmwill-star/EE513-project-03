@@ -1,5 +1,6 @@
 """Shared frozen ImageNet features for the learned inspection methods."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import numpy as np
@@ -23,6 +24,16 @@ class FeatureConfig:
     def __post_init__(self) -> None:
         if not isinstance(self.imageSize, int) or self.imageSize < 32:
             raise ValueError("imageSize must be an integer of at least 32")
+
+
+def combine_patch_features(features: Mapping[str, Tensor]) -> Tensor:
+    """Pool and spatially align backbone features into concatenated descriptors."""
+    lowFeatures = F.avg_pool2d(features["layer2"], 3, stride=1, padding=1)
+    highFeatures = F.avg_pool2d(features["layer3"], 3, stride=1, padding=1)
+    highFeatures = F.interpolate(
+        highFeatures, size=lowFeatures.shape[-2:], mode="bilinear", align_corners=False
+    )
+    return torch.cat((lowFeatures, highFeatures), dim=1)
 
 
 def preprocess_rgb(image: NDArray, config: FeatureConfig = FeatureConfig()) -> Tensor:
@@ -76,9 +87,4 @@ class FrozenFeatureExtractor:
         """Return spatially aligned, concatenated descriptors for one RGB image."""
         self.model.eval()
         features = self.model(preprocess_rgb(image, self.config))
-        lowFeatures = F.avg_pool2d(features["layer2"], 3, stride=1, padding=1)
-        highFeatures = F.avg_pool2d(features["layer3"], 3, stride=1, padding=1)
-        highFeatures = F.interpolate(
-            highFeatures, size=lowFeatures.shape[-2:], mode="bilinear", align_corners=False
-        )
-        return torch.cat((lowFeatures, highFeatures), dim=1)[0].contiguous()
+        return combine_patch_features(features)[0].contiguous()

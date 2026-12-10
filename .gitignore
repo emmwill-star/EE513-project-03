@@ -12,7 +12,8 @@ docs/project_software_plan.md
 # Local datasets and generated notebook artifacts
 data/
 outputs/
-
+images/metal_nut/
+docs/*.png
 
 
 
